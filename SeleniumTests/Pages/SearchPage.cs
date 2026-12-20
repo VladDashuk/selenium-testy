@@ -1,7 +1,9 @@
 ﻿using OpenQA.Selenium;
 using OpenQA.Selenium.Support.UI;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace SeleniumTests.Pages
@@ -9,135 +11,131 @@ namespace SeleniumTests.Pages
     public class SearchPage
     {
         private readonly IWebDriver driver;
-        private readonly string url = "https://demo.prestashop.com/#/en/front";
         private readonly WebDriverWait wait;
+
+        // Selektory pro novou šablonu (Hummingbird)
+        private static readonly By ShopFrame = By.Id("framelive");
+        private static readonly By SearchInput = By.CssSelector("input[name='s']");
+        private static readonly By PageTitle = By.CssSelector("h1");
+        private static readonly By ProductCard = By.CssSelector("#js-product-list .product-miniature");
+        private static readonly By ProductPrice = By.CssSelector("#js-product-list .product-miniature__price");
+        private static readonly By SortButton = By.Id("sort_dropdown_button");
+        private static readonly By SortPriceAscending = By.CssSelector(".products__sort-dropdown a[aria-label*='Price, low to high']");
+        private static readonly By AccessoriesLink = By.CssSelector("header a[href$='/6-accessories']");
+        private static readonly By BrandFilter = By.CssSelector("section[data-name='Brand'] .accordion-button");
+        private static readonly By BrandOption = By.CssSelector("section[data-name='Brand'] a.js-search-link");
 
         public SearchPage(IWebDriver driver)
         {
             this.driver = driver;
-            this.wait = new WebDriverWait(driver, TimeSpan.FromSeconds(15));
+
+            // Demo obchod se někdy načítá déle, proto 30 sekund
+            wait = new WebDriverWait(driver, TimeSpan.FromSeconds(30));
+            wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException));
         }
 
+        // Otevře demo a přepne se do obchodu
         public void Open()
         {
-            driver.Navigate().GoToUrl(url);
-
-            // 1. Počkáme na iFrame a skočíme dovnitř
-            wait.Until(d => d.FindElement(By.Id("framelive")));
-            driver.SwitchTo().Frame("framelive");
-
-            // 2. OPRAVA: Tady to dříve padalo! Musíme počkat, až se v iFramu načte tělo e-shopu
-            wait.Until(d => d.FindElement(By.Id("header")));
+            driver.Navigate().GoToUrl("https://demo.prestashop.com/#/en/front");
+            var frame = wait.Until(d => d.FindElement(ShopFrame));
+            driver.SwitchTo().Frame(frame);
+            WaitFor(SearchInput);
         }
 
-        public void Search(string query)
+        // Demo teď žádnou cookie lištu neukazuje, metoda zůstává kvůli testům
+        public void AcceptCookiesIfPresent()
         {
-            // Najdeme vyhledávací pole a počkáme, až bude vidět
-            var inputField = wait.Until(d => d.FindElement(By.CssSelector("input[name='s']")));
-            wait.Until(d => inputField.Displayed);
+        }
 
-            inputField.Clear();
-            inputField.SendKeys(query + Keys.Enter);
+        // Vyhledá slovo a počká na stránku s výsledky (její nadpis obsahuje hledané slovo)
+        public void Search(string keyword)
+        {
+            var input = WaitFor(SearchInput);
+            input.Clear();
+            input.SendKeys(keyword + Keys.Enter);
 
-            // Počkáme, až se stránka prohledá a překreslí
-            System.Threading.Thread.Sleep(3000);
+            wait.Until(d => d.FindElement(PageTitle).Text.Contains(keyword));
         }
 
         public int ResultsCount()
         {
-            try
-            {
-                wait.Until(d => d.FindElements(By.CssSelector(".product-miniature")).Count > 0 || d.PageSource.Contains("Sorry for the inconvenience") || d.PageSource.Contains("No matches were found"));
-            }
-            catch (WebDriverTimeoutException) { }
-
-            var results = driver.FindElements(By.CssSelector(".product-miniature"));
-            return results.Count;
+            return driver.FindElements(ProductCard).Count;
         }
 
-        public int SafeResultsCount()
+        public void OpenAccessories()
         {
-            try { return ResultsCount(); }
-            catch (WebDriverTimeoutException) { return 0; }
+            ClickOn(AccessoriesLink);
+            wait.Until(d => d.FindElement(PageTitle).Text.Contains("Accessories"));
         }
 
+        // Vybere první značku a počká, až se seznam produktů zmenší
         public void ApplyBrandFilters()
         {
-            try
-            {
-                // OPRAVA: Klikneme prostě na PRVNÍ filtr z levého menu, ať už se jmenuje jakkoliv
-                var brandSpans = wait.Until(d => d.FindElements(By.CssSelector(".facet-label")));
+            int before = ResultsCount();
 
-                if (brandSpans.Count > 0)
-                {
-                    var checkbox = brandSpans[0].FindElement(By.CssSelector(".custom-checkbox input"));
-                    ((IJavaScriptExecutor)driver).ExecuteScript("arguments[0].click();", checkbox);
+            ClickOn(BrandFilter);
+            ClickOn(BrandOption);
 
-                    // Počkáme na AJAX překreslení produktů po zaškrtnutí filtru
-                    System.Threading.Thread.Sleep(3000);
-                }
-            }
-            catch (Exception ex)
+            wait.Until(d =>
             {
-                Console.WriteLine("Nepodařilo se aplikovat filtry: " + ex.Message);
-            }
+                int now = d.FindElements(ProductCard).Count;
+                return now > 0 && now < before;
+            });
         }
 
-        public void AcceptCookiesIfPresent()
-        {
-            try
-            {
-                WebDriverWait shortWait = new WebDriverWait(driver, TimeSpan.FromSeconds(2));
-                var acceptButton = shortWait.Until(d => d.FindElement(By.CssSelector("button#accept-cookies")));
-                acceptButton.Click();
-            }
-            catch (Exception)
-            {
-                // Banner tam není - nic neděláme
-            }
-        }
-
+        // Seřadí produkty a počká, až tlačítko ukáže nové řazení
         public void ApplyPriceAscendingSort()
         {
-            try
-            {
-                var sortDropdown = wait.Until(d => d.FindElement(By.CssSelector("button.select-title")));
-                wait.Until(d => sortDropdown.Displayed);
-                sortDropdown.Click();
+            ClickOn(SortButton);
+            ClickOn(SortPriceAscending);
 
-                var sortAscending = wait.Until(d => d.FindElement(By.XPath("//a[contains(@href, 'order=product.price.asc')]")));
-                wait.Until(d => sortAscending.Displayed);
-                sortAscending.Click();
-
-                System.Threading.Thread.Sleep(3000);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("Nepodařilo se seřadit produkty: " + ex.Message);
-            }
+            wait.Until(d => d.FindElement(SortButton).Text.Contains("Price, low to high"));
         }
 
-        public decimal? GetFirstItemPrice()
+        public List<decimal> GetPrices()
         {
-            try
+            return wait.Until(d =>
             {
-                var firstCard = wait.Until(d => d.FindElement(By.CssSelector(".product-miniature")));
-                var priceElement = firstCard.FindElement(By.CssSelector(".price"));
+                var prices = d.FindElements(ProductPrice).Select(e => ParsePrice(e.Text)).ToList();
+                return prices.Count > 0 ? prices : null;
+            });
+        }
 
-                var text = priceElement.Text;
-                var cleanText = Regex.Replace(text, @"[^\d.,]", "").Replace(",", ".");
+        // Např. "€14.28" nebo "14,28 €" -> 14.28
+        private static decimal ParsePrice(string text)
+        {
+            var number = Regex.Match(text, @"\d+[.,]\d{2}").Value.Replace(",", ".");
+            return decimal.Parse(number, CultureInfo.InvariantCulture);
+        }
 
-                if (decimal.TryParse(cleanText, NumberStyles.Any, CultureInfo.InvariantCulture, out var price))
+        // Počká, až je prvek vidět
+        private IWebElement WaitFor(By locator)
+        {
+            return wait.Until(d => d.FindElements(locator).FirstOrDefault(e => e.Displayed));
+        }
+
+        // Posune prvek doprostřed obrazovky a klikne, až když ho nic nezakrývá
+        private void ClickOn(By locator)
+        {
+            wait.Until(d =>
+            {
+                var element = d.FindElements(locator).FirstOrDefault(e => e.Displayed && e.Enabled);
+                if (element == null) return false;
+
+                ((IJavaScriptExecutor)d).ExecuteScript(
+                    "arguments[0].scrollIntoView({ block: 'center', behavior: 'instant' });", element);
+
+                try
                 {
-                    return price;
+                    element.Click();
+                    return true;
                 }
-            }
-            catch (Exception)
-            {
-                Console.WriteLine("Nepodařilo se najít první kartu produktu nebo její cenu.");
-            }
-
-            return null;
+                catch (ElementClickInterceptedException)
+                {
+                    return false;
+                }
+            });
         }
     }
 }

@@ -1,7 +1,7 @@
-﻿using NUnit.Framework;
+using NUnit.Framework;
 using OpenQA.Selenium;
-using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Support.UI;
+using SeleniumTests.Drivers;
 using System;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -13,12 +13,28 @@ namespace SeleniumTests.Tests
     public class CartTests
     {
         private IWebDriver driver;
+        private WebDriverWait wait;
+
+        // Selektory pro novou šablonu (Hummingbird)
+        private static readonly By ProductLink = By.CssSelector(".product-miniature__title");
+        private static readonly By AddToCartButton = By.CssSelector(".product__add-to-cart-button");
+        private static readonly By ProceedButton = By.CssSelector("#blockcart-modal a.btn-primary");
+        private static readonly By CartItem = By.CssSelector(".js-cart-item");
+        private static readonly By RemoveButton = By.CssSelector(".js-remove-from-cart");
+        private static readonly By EmptyCartText = By.CssSelector(".cart__empty");
+        private static readonly By QuantityInput = By.CssSelector("input.js-cart-line-product-quantity");
+        private static readonly By ItemsCount = By.CssSelector(".js-subtotal");
+        private static readonly By TotalPrice = By.CssSelector(".js-cart-summary-totals .cart-summary__value");
 
         [SetUp]
         public void Setup()
         {
-            driver = new ChromeDriver();
-            driver.Manage().Window.Maximize();
+            // Prohlížeč se vytvoří přes továrnu: lokálně s oknem, na serveru headless
+            driver = WebDriverFactory.Create();
+
+            // Demo obchod se někdy načítá déle, proto 30 sekund
+            wait = new WebDriverWait(driver, TimeSpan.FromSeconds(30));
+            wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException));
         }
 
         [TearDown]
@@ -43,134 +59,112 @@ namespace SeleniumTests.Tests
                 Directory.CreateDirectory(folderPath);
 
                 string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                string fileName = $"{stepName}_{timestamp}.png";
-                string filePath = Path.Combine(folderPath, fileName);
+                string filePath = Path.Combine(folderPath, $"{stepName}_{timestamp}.png");
 
                 Screenshot screenshot = ((ITakesScreenshot)driver).GetScreenshot();
                 screenshot.SaveAsFile(filePath);
 
-                Console.WriteLine($"📸 Screenshot uložen: {filePath}");
+                Console.WriteLine($"Screenshot ulozen: {filePath}");
             }
             catch (Exception e)
             {
-                Console.WriteLine($"❌ Nepodařilo se vytvořit screenshot: {e.Message}");
+                Console.WriteLine($"Nepodarilo se vytvorit screenshot: {e.Message}");
             }
         }
 
-        // --- POMOCNÁ METODA PRO PŘÍPRAVU KOŠÍKU (Opravená verze pro modál) ---
-        private void PrepareCartWithOneItem()
+        // --- ČEKÁNÍ: prvek je vidět a dá se použít ---
+        private IWebElement WaitFor(By locator)
         {
-            WebDriverWait wait = new WebDriverWait(driver, TimeSpan.FromSeconds(15));
-            driver.Navigate().GoToUrl("https://demo.prestashop.com/#/en/front");
-            wait.Until(d => d.FindElement(By.Id("framelive")));
-            driver.SwitchTo().Frame("framelive");
-
-            var firstProduct = wait.Until(d => d.FindElement(By.CssSelector(".product-miniature")));
-            wait.Until(d => firstProduct.Displayed);
-            firstProduct.Click();
-
-            var addToCartBtn = wait.Until(d => d.FindElement(By.CssSelector(".add-to-cart")));
-            wait.Until(d => addToCartBtn.Displayed && addToCartBtn.Enabled);
-
-            // OPRAVA 1: Počkáme 1 vteřinu, než se načtou skripty e-shopu, a pak klikneme bezpečně
-            System.Threading.Thread.Sleep(1000);
-            try { addToCartBtn.Click(); }
-            catch { ((IJavaScriptExecutor)driver).ExecuteScript("arguments[0].click();", addToCartBtn); }
-
-            var modal = wait.Until(d => d.FindElement(By.Id("blockcart-modal")));
-            wait.Until(d => modal.Displayed);
-            System.Threading.Thread.Sleep(500);
-
-            var proceedBtn = modal.FindElement(By.CssSelector("a.btn-primary"));
-            try { proceedBtn.Click(); }
-            catch { ((IJavaScriptExecutor)driver).ExecuteScript("arguments[0].click();", proceedBtn); }
-
-            wait.Until(d => d.FindElement(By.CssSelector(".cart-item")));
+            return wait.Until(d =>
+            {
+                var element = d.FindElement(locator);
+                return element.Displayed && element.Enabled ? element : null;
+            });
         }
 
-        // ==========================================================
+        // --- KLIKNUTÍ: posune prvek doprostřed obrazovky a klikne, až když ho nic nezakrývá ---
+        private void ClickOn(By locator)
+        {
+            wait.Until(d =>
+            {
+                var element = d.FindElement(locator);
+                if (!element.Displayed || !element.Enabled) return false;
+
+                ((IJavaScriptExecutor)d).ExecuteScript(
+                    "arguments[0].scrollIntoView({ block: 'center', behavior: 'instant' });", element);
+
+                try
+                {
+                    element.Click();
+                    return true;
+                }
+                catch (ElementClickInterceptedException)
+                {
+                    return false; // stránka se ještě hýbe, zkusíme to znovu
+                }
+            });
+        }
+
+        // --- SPOLEČNÉ KROKY: otevře obchod, přidá první produkt a přejde do košíku ---
+        private void AddFirstProductToCart(string testName)
+        {
+            driver.Navigate().GoToUrl("https://demo.prestashop.com/#/en/front");
+            var frame = wait.Until(d => d.FindElement(By.Id("framelive")));
+            driver.SwitchTo().Frame(frame);
+
+            WaitFor(ProductLink);
+            TakeScreenshot($"{testName}_1_Uvodni_Stranka");
+            ClickOn(ProductLink);
+
+            WaitFor(AddToCartButton);
+            TakeScreenshot($"{testName}_2_Detail_Produktu");
+            System.Threading.Thread.Sleep(1000); // skripty e-shopu se musí načíst
+            ClickOn(AddToCartButton);
+
+            WaitFor(ProceedButton);
+            System.Threading.Thread.Sleep(500); // animace modálního okna
+            TakeScreenshot($"{testName}_3_Modalni_Okno");
+            ClickOn(ProceedButton);
+
+            WaitFor(CartItem);
+            TakeScreenshot($"{testName}_4_Kosik_S_Produktem");
+        }
+
         // ======================== TESTY ===========================
-        // ==========================================================
 
         [Test]
         public void TC301_AddItemToCart()
         {
-            WebDriverWait wait = new WebDriverWait(driver, TimeSpan.FromSeconds(15));
+            AddFirstProductToCart("TC301");
 
-            driver.Navigate().GoToUrl("https://demo.prestashop.com/#/en/front");
-            wait.Until(d => d.FindElement(By.Id("framelive")));
-            driver.SwitchTo().Frame("framelive");
-
-            TakeScreenshot("TC301_1_Uvodni_Stranka");
-
-            var firstProduct = wait.Until(d => d.FindElement(By.CssSelector(".product-miniature")));
-            wait.Until(d => firstProduct.Displayed);
-            firstProduct.Click();
-
-            TakeScreenshot("TC301_2_Detail_Produktu");
-
-            var addToCartBtn = wait.Until(d => d.FindElement(By.CssSelector(".add-to-cart")));
-            wait.Until(d => addToCartBtn.Displayed && addToCartBtn.Enabled);
-            addToCartBtn.Click();
-
-            // OPRAVA: Robustnější čekání na modální okno
-            var modal = wait.Until(d => d.FindElement(By.Id("blockcart-modal")));
-            wait.Until(d => modal.Displayed);
-            System.Threading.Thread.Sleep(500);
-
-            TakeScreenshot("TC301_3_Modalni_Okno");
-
-            var proceedToCheckoutBtn = modal.FindElement(By.CssSelector("a.btn-primary"));
-            try { proceedToCheckoutBtn.Click(); }
-            catch (ElementNotInteractableException) { ((IJavaScriptExecutor)driver).ExecuteScript("arguments[0].click();", proceedToCheckoutBtn); }
-
-            wait.Until(d => d.FindElement(By.CssSelector(".cart-item")));
-            TakeScreenshot("TC301_4_Kosik_S_Produktem");
-
-            var cartItems = driver.FindElements(By.CssSelector(".cart-item"));
-            Assert.That(cartItems.Count, Is.GreaterThan(0), "Zboží se nepřidalo do košíku");
+            Assert.That(driver.FindElements(CartItem).Count, Is.EqualTo(1), "Zboží se nepřidalo do košíku");
         }
 
         [Test]
         public void TC302_RemoveItemFromCart()
         {
-            PrepareCartWithOneItem();
+            AddFirstProductToCart("TC302");
 
-            var removeButtons = driver.FindElements(By.CssSelector(".remove-from-cart"));
+            ClickOn(RemoveButton);
 
-            if (removeButtons.Count > 0)
-            {
-                removeButtons[0].Click();
-                System.Threading.Thread.Sleep(3000);
+            WaitFor(EmptyCartText);
+            Assert.That(driver.FindElements(CartItem).Count, Is.EqualTo(0), "Zboží se nesmazalo z košíku");
 
-                var cartItems = driver.FindElements(By.CssSelector(".cart-item"));
-                Assert.That(cartItems.Count, Is.EqualTo(0), "Zboží se nesmazalo z košíku");
-
-                TakeScreenshot("TC302_Prazdny_Kosik");
-            }
-            else
-            {
-                Assert.Inconclusive("V košíku nebylo žádné zboží ke smazání");
-            }
+            TakeScreenshot("TC302_Prazdny_Kosik");
         }
 
         [Test]
         public void TC303_UpdateItemQuantity()
         {
-            PrepareCartWithOneItem();
+            AddFirstProductToCart("TC303");
 
-            var quantityInput = driver.FindElement(By.CssSelector("input.js-cart-line-product-quantity"));
-
-            // OPRAVA 2: Vybereme všechen text (Ctrl+A) a přepíšeme ho na "2"
+            var quantityInput = WaitFor(QuantityInput);
             quantityInput.SendKeys(Keys.Control + "a");
             quantityInput.SendKeys("2" + Keys.Enter);
 
-            System.Threading.Thread.Sleep(3000);
-
-            var refreshedQuantityInput = driver.FindElement(By.CssSelector("input.js-cart-line-product-quantity"));
-            var updatedValue = refreshedQuantityInput.GetAttribute("value");
-
-            Assert.That(updatedValue, Is.EqualTo("2"), "Množství zboží se neaktualizovalo na 2");
+            // Souhrn objednávky se změní, až když obchod změnu opravdu uloží
+            bool updated = wait.Until(d => d.FindElement(ItemsCount).Text.Contains("2 items"));
+            Assert.That(updated, Is.True, "Množství zboží se neaktualizovalo na 2");
 
             TakeScreenshot("TC303_Upravene_Mnozstvi");
         }
@@ -178,11 +172,9 @@ namespace SeleniumTests.Tests
         [Test]
         public void TC304_CheckTotalPrice()
         {
-            PrepareCartWithOneItem();
+            AddFirstProductToCart("TC304");
 
-            var totalElement = driver.FindElement(By.CssSelector(".cart-total .value"));
-
-            var text = Regex.Replace(totalElement.Text, @"[^\d.,]", "").Replace(",", ".");
+            var text = Regex.Replace(WaitFor(TotalPrice).Text, @"[^\d.,]", "").Replace(",", ".");
 
             Assert.That(decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var total), Is.True, "Nepodařilo se přečíst celkovou cenu");
             Assert.That(total, Is.GreaterThan(0), "Celková částka musí být větší než 0");

@@ -1,6 +1,5 @@
 ﻿using NUnit.Framework;
 using OpenQA.Selenium;
-using OpenQA.Selenium.Support.UI;
 using SeleniumTests.Drivers;
 using SeleniumTests.Pages;
 
@@ -24,30 +23,19 @@ namespace SeleniumTests.Tests
         [Test]
         public void TC101_UspesnePrihlaseni()
         {
-            loginPage.Open();
-            loginPage.Login("sefas39009@ostahie.com", "passtest123456");
+            // Výchozí zákazník demo obchodu
+            loginPage.Login("pub@prestashop.com", "123456789");
 
-            WebDriverWait wait = new WebDriverWait(driver, TimeSpan.FromSeconds(10));
-            var heading = wait.Until(d => d.FindElement(By.TagName("h1")));
-
+            // Tlačítko účtu se ukáže jen po úspěšném přihlášení
+            Assert.That(loginPage.AccountButton.Displayed, Is.True, "Uživatel není přihlášený.");
         }
 
         [Test]
         public void TC102_NespravneHeslo()
         {
-            // 1. Otevřeme přihlašovací stránku
-            loginPage.Open();
-
-            // 2. Zkusíme se přihlásit s existujícím e-mailem, ale naprostým nesmyslem místo hesla
             loginPage.Login("test@test.com", "uplnespatneheslo123");
 
-            // 3. Vytvoříme si čekače pro tento test
-            WebDriverWait wait = new WebDriverWait(driver, TimeSpan.FromSeconds(10));
-
-            // 4. PrestaShop ukazuje chyby v elementu s třídou ".alert-danger"
-            var errorAlert = wait.Until(d => d.FindElement(By.CssSelector(".alert-danger")));
-
-            // 5. Zkontrolujeme, že je hláška viditelná a že opravdu hlásí chybu přihlášení
+            var errorAlert = loginPage.ErrorAlert;
             Assert.That(errorAlert.Displayed, Is.True, "Červená chybová hláška se vůbec neobjevila.");
             Assert.That(errorAlert.Text.Length, Is.GreaterThan(0), "Chybová hláška je prázdná.");
         }
@@ -55,31 +43,22 @@ namespace SeleniumTests.Tests
         [Test]
         public void TC103_PrazdnaPole()
         {
-            // 1. Otevřeme přihlašovací stránku
-            loginPage.Open();
-
-            // 2. Schválně pošleme prázdný formulář
+            // Schválně pošleme prázdný formulář
             loginPage.Login("", "");
 
-            // 3. Zeptáme se políčka pro e-mail na jeho interní HTML5 chybovou hlášku
-            var emailInput = loginPage.EmailField;
-            var validationMessage = emailInput.GetAttribute("validationMessage");
-
-            // 4. Zkontrolujeme, že prohlížeč zablokoval odeslání
+            // Hláška prohlížeče, např. "Please fill out this field."
+            var validationMessage = loginPage.EmailField.GetAttribute("validationMessage");
             Assert.That(validationMessage, Is.Not.Empty, "Očekávala se chybová hláška HTML5 validace, ale formulář ji ignoroval.");
 
-            // ověříme že přihlašovací tlačítko nikam nezmizelo a formulář tam stále je.
+            // Formulář tam stále je, takže se neodeslal
             Assert.That(loginPage.SubmitButton.Displayed, Is.True, "Tlačítko pro přihlášení zmizelo, formulář se pravděpodobně odeslal!");
         }
-
-
-
 
         [TearDown]
         public void TearDown()
         {
-            driver.Quit();
-            driver.Dispose();
+            driver?.Quit();
+            driver?.Dispose();
         }
     }
 }

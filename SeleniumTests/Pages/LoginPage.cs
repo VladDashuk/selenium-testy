@@ -1,51 +1,90 @@
 ﻿using OpenQA.Selenium;
 using OpenQA.Selenium.Support.UI;
 using System;
+using System.Linq;
 
 namespace SeleniumTests.Pages
 {
     public class LoginPage
     {
         private readonly IWebDriver driver;
-        private readonly WebDriverWait wait; // Přidáváme chytrého čekače
+        private readonly WebDriverWait wait;
+
+        // Selektory pro novou šablonu (Hummingbird)
+        private static readonly By ShopFrame = By.Id("framelive");
+        private static readonly By SignInLink = By.CssSelector(".ps-customersignin a[href*='login']");
+        private static readonly By EmailInput = By.CssSelector("#login-form input[name='email']");
+        private static readonly By PasswordInput = By.CssSelector("#login-form input[name='password']");
+        private static readonly By SubmitLogin = By.Id("submit-login");
+        private static readonly By AccountMenu = By.Id("userMenuButton");
+        private static readonly By ErrorMessage = By.CssSelector(".alert-danger");
 
         public LoginPage(IWebDriver driver)
         {
             this.driver = driver;
-            // Nastavíme limit na 15 vteřin pro celou přihlašovací stránku
-            this.wait = new WebDriverWait(driver, TimeSpan.FromSeconds(15));
+
+            // Demo obchod se někdy načítá déle, proto 30 sekund
+            wait = new WebDriverWait(driver, TimeSpan.FromSeconds(30));
+            wait.IgnoreExceptionTypes(typeof(StaleElementReferenceException));
         }
 
+        public IWebElement EmailField => WaitFor(EmailInput);
+        public IWebElement PasswordField => WaitFor(PasswordInput);
+        public IWebElement SubmitButton => WaitFor(SubmitLogin);
+
+        // Tlačítko účtu existuje, jen když je zákazník přihlášený
+        public IWebElement AccountButton => WaitFor(AccountMenu);
+        public IWebElement ErrorAlert => WaitFor(ErrorMessage);
+
+        // Přepne se do obchodu a otevře přihlašovací stránku
         public void Open()
         {
-            // 1. Otevřeme správnou adresu PrestaShopu
-            driver.Navigate().GoToUrl("https://demo.prestashop.com/#/en/front");
+            driver.SwitchTo().DefaultContent();
+            var frame = wait.Until(d => d.FindElement(ShopFrame));
+            driver.SwitchTo().Frame(frame);
 
-            // 2. Počkáme na iFrame a proskočíme dovnitř (bez toho robot e-shop neuvidí!)
-            wait.Until(d => d.FindElement(By.Id("framelive")));
-            driver.SwitchTo().Frame("framelive");
-
-            // 3. Najdeme tlačítko "Sign in" (v PrestaShopu je to odkaz 'a' uvnitř 'div.user-info')
-            var userInfoBtn = wait.Until(d => d.FindElement(By.CssSelector("div.user-info a")));
-            userInfoBtn.Click();
+            ClickOn(SignInLink);
+            WaitFor(SubmitLogin);
         }
-
-      
-        // U e-mailu přidáme i wait, aby robot počkal na načtení celého formuláře
-        public IWebElement EmailField => wait.Until(d => d.FindElement(By.Name("email")));
-        public IWebElement PasswordField => driver.FindElement(By.Name("password"));
-        public IWebElement SubmitButton => driver.FindElement(By.Id("submit-login"));
 
         public void Login(string email, string password)
         {
-            // Tady už robot jen bezpečně vyplní políčka
             EmailField.Clear();
             EmailField.SendKeys(email);
 
             PasswordField.Clear();
             PasswordField.SendKeys(password);
 
-            SubmitButton.Click();
+            ClickOn(SubmitLogin);
+        }
+
+        // Počká, až je prvek vidět
+        private IWebElement WaitFor(By locator)
+        {
+            return wait.Until(d => d.FindElements(locator).FirstOrDefault(e => e.Displayed));
+        }
+
+        // Posune prvek doprostřed obrazovky a klikne, až když ho nic nezakrývá
+        private void ClickOn(By locator)
+        {
+            wait.Until(d =>
+            {
+                var element = d.FindElements(locator).FirstOrDefault(e => e.Displayed && e.Enabled);
+                if (element == null) return false;
+
+                ((IJavaScriptExecutor)d).ExecuteScript(
+                    "arguments[0].scrollIntoView({ block: 'center', behavior: 'instant' });", element);
+
+                try
+                {
+                    element.Click();
+                    return true;
+                }
+                catch (ElementClickInterceptedException)
+                {
+                    return false;
+                }
+            });
         }
     }
 }

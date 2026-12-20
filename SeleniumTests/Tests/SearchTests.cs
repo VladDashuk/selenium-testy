@@ -1,6 +1,6 @@
-﻿using NUnit.Framework;
+using NUnit.Framework;
 using OpenQA.Selenium;
-using OpenQA.Selenium.Chrome;
+using SeleniumTests.Drivers;
 using SeleniumTests.Pages;
 
 namespace SeleniumTests.Tests
@@ -14,8 +14,8 @@ namespace SeleniumTests.Tests
         [SetUp]
         public void SetUp()
         {
-            driver = new ChromeDriver();
-            driver.Manage().Window.Maximize();
+            
+            driver = WebDriverFactory.Create();
             searchPage = new SearchPage(driver);
         }
 
@@ -33,7 +33,7 @@ namespace SeleniumTests.Tests
         public void TC201_SearchByKeyword()
         {
             searchPage.Open();
-            searchPage.AcceptCookiesIfPresent(); // Dobrý zvyk to odkliknout hned na začátku
+            searchPage.AcceptCookiesIfPresent();
 
             // Hledáme "mug" (hrnek), protože to v PrestaShop demu reálně existuje
             searchPage.Search("mug");
@@ -58,10 +58,14 @@ namespace SeleniumTests.Tests
             searchPage.Open();
             searchPage.AcceptCookiesIfPresent();
 
-            searchPage.Search("mug");
+            // Filtr podle značky je jen na stránce kategorie, ne ve výsledcích hledání
+            searchPage.OpenAccessories();
+            int before = searchPage.ResultsCount();
+
             searchPage.ApplyBrandFilters();
 
             Assert.That(searchPage.ResultsCount(), Is.GreaterThan(0), "Filtr podle značky nedal žádné výsledky.");
+            Assert.That(searchPage.ResultsCount(), Is.LessThan(before), "Filtr podle značky nic nevyfiltroval.");
         }
 
         [Test]
@@ -73,10 +77,10 @@ namespace SeleniumTests.Tests
             searchPage.Search("mug");
             searchPage.ApplyPriceAscendingSort();
 
-            var firstPrice = searchPage.GetFirstItemPrice();
+            var prices = searchPage.GetPrices();
 
-            Assert.That(firstPrice, Is.Not.Null, "Cena první karty nebyla nalezena.");
-            Assert.That(firstPrice, Is.LessThan(5000), $"Očekávala se nízká cena, ale bylo získáno: {firstPrice}");
+            Assert.That(prices, Is.Not.Empty, "Ceny nebyly nalezeny.");
+            Assert.That(prices, Is.Ordered, "Ceny nejsou seřazené od nejnižší.");
         }
     }
 }
