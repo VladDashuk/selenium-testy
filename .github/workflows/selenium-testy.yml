@@ -1,0 +1,29 @@
+name: Run Selenium Tests
+
+# Kdy se mají testy spustit?
+on:
+  push:
+    branches: [ "main", "master" ]   # Při každém nahrání kódu na tyto větve
+  workflow_dispatch:                  # Umožní spustit testy i ručně tlačítkem
+
+jobs:
+  test:
+    runs-on: ubuntu-latest            # Běžíme na cloudovém Linuxu (rychlé a zdarma)
+
+    steps:
+      - name: Stáhnutí kódu (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Příprava prostředí .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'     # Pokud používáš starší .NET, uprav (např. 6.0.x)
+
+      - name: Stažení balíčků (Restore)
+        run: dotnet restore
+
+      - name: Sestavení projektu (Build)
+        run: dotnet build --no-restore
+
+      - name: Spuštění testů (Test)
+        run: dotnet test --no-build --verbosity normal
